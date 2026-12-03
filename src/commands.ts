@@ -1033,47 +1033,47 @@ export function buildProgram(): Command {
         };
       }, opts);
     });
-  risks
-    .command("archive")
-    .description("Archive a Oneleet risk. Dry-run by default; real writes require --write and --confirm <risk-id>.")
-    .argument("<risk-id>", "Risk UUID")
-    .option("--write", "Perform the archive. Without this flag, prints a dry-run preview only.")
-    .option("--confirm <risk-id>", "Required with --write; must equal the risk id being archived")
-    .option("--json", "Print JSON envelope")
-    .action(async (riskId: string, opts: RiskArchiveOptions) => {
-      await runJsonAction(async () => {
-        requireUuid(riskId, "risk id");
-        const config = await requireConfig(opts);
-        const client = clientFor(config);
-        const before = await client.getRisk(riskId);
-        if (!opts.write) {
+  for (const action of ["archive", "unarchive"] as const) {
+    risks
+      .command(action)
+      .description(`${action === "archive" ? "Archive" : "Unarchive"} a Oneleet risk. Dry-run by default; real writes require --write and --confirm <risk-id>.`)
+      .argument("<risk-id>", "Risk UUID")
+      .option("--write", `Perform the ${action}. Without this flag, prints a dry-run preview only.`)
+      .option("--confirm <risk-id>", "Required with --write; must equal the risk id")
+      .option("--json", "Print JSON envelope")
+      .action(async (riskId: string, opts: RiskArchiveOptions) => {
+        await runJsonAction(async () => {
+          requireUuid(riskId, "risk id");
+          const client = clientFor(await requireConfig(opts));
+          const before = await client.getRisk(riskId);
+          if (!opts.write) {
+            return {
+              dryRun: true,
+              writeRequired: "--write --confirm " + riskId,
+              riskId,
+              before: sanitizeRisk(before),
+            };
+          }
+          if (opts.confirm !== riskId) {
+            throw codeError("VALIDATION", "--write requires --confirm to exactly match the risk id.");
+          }
+          await (action === "archive" ? client.archiveRisk(riskId) : client.unarchiveRisk(riskId));
           return {
-            dryRun: true,
-            writeRequired: "--write --confirm " + riskId,
+            dryRun: false,
             riskId,
             before: sanitizeRisk(before),
+            after: sanitizeRisk(await client.getRisk(riskId)),
           };
-        }
-        if (opts.confirm !== riskId) {
-          throw codeError("VALIDATION", "--write requires --confirm to exactly match the risk id.");
-        }
-        const result = await client.archiveRisk(riskId);
-        const after = await client.getRisk(riskId).catch(() => null);
-        return {
-          dryRun: false,
-          riskId,
-          result,
-          before: sanitizeRisk(before),
-          after: after ? sanitizeRisk(after) : null,
-        };
-      }, opts);
-    });
+        }, opts);
+      });
+  }
   risks
     .command("link-controls")
-    .description("Append control links to a Oneleet risk. Dry-run by default; real writes require --write and --confirm <risk-id>.")
+    .description("Link or unlink controls on a Oneleet risk. Dry-run by default; real writes require --write and --confirm <risk-id>.")
     .argument("<risk-id>", "Risk UUID")
     .option("--control-id <id>", "Control UUID to link; repeatable", collect, [])
-    .option("--replace", "Replace existing risk control links instead of appending")
+    .option("--unlink-control-id <id>", "Control UUID to unlink; repeatable", collect, [])
+    .option("--replace", "Also unlink every linked control not named with --control-id")
     .option("--write", "Perform the update. Without this flag, prints a dry-run preview only.")
     .option("--confirm <risk-id>", "Required with --write; must equal the risk id being updated")
     .option("--json", "Print JSON envelope")
@@ -1081,16 +1081,32 @@ export function buildProgram(): Command {
       await runJsonAction(async () => {
         requireUuid(riskId, "risk id");
         const controlIds = uniqueUuidList(opts.controlId || [], "control id");
-        if (controlIds.length === 0) throw codeError("VALIDATION", "Provide at least one --control-id.");
+        const unlinkIds = uniqueUuidList(opts.unlinkControlId || [], "unlink control id");
+        if (controlIds.length + unlinkIds.length === 0) {
+          throw codeError("VALIDATION", "Provide at least one --control-id or --unlink-control-id.");
+        }
+        if (opts.replace && controlIds.length === 0) throw codeError("VALIDATION", "--replace requires at least one --control-id.");
+        if (controlIds.some((id) => unlinkIds.includes(id))) {
+          throw codeError("VALIDATION", "A control cannot be both linked and unlinked in the same command.");
+        }
         const config = await requireConfig(opts);
         const client = clientFor(config);
         const before = await client.getRisk(riskId);
         const beforeRow = unwrapData(before);
-        const existingControlIds = opts.replace ? [] : controlIdsOfRisk(beforeRow);
-        const nextControlIds = uniqueIds([...existingControlIds, ...controlIds]);
-        const patch = { controls: nextControlIds.map((id) => ({ id })) };
+        const existingControlIds = controlIdsOfRisk(beforeRow);
+        const addedControlIds = controlIds.filter((id) => !existingControlIds.includes(id));
+        const removedControlIds = existingControlIds.filter((id) => unlinkIds.includes(id) || (opts.replace && !controlIds.includes(id)));
+        const nextControlIds = [...existingControlIds.filter((id) => !removedControlIds.includes(id)), ...addedControlIds];
+        // Oneleet changes only the controls listed here and leaves other links alone.
+        const patch = {
+          controls: [
+            ...addedControlIds.map((controlId) => ({ controlId, link: true })),
+            ...removedControlIds.map((controlId) => ({ controlId, link: false })),
+          ],
+        };
         const summary = {
-          addedControlIds: controlIds.filter((id) => !existingControlIds.includes(id)),
+          addedControlIds,
+          removedControlIds,
           existingControlCount: existingControlIds.length,
           nextControlCount: nextControlIds.length,
           replace: Boolean(opts.replace),
@@ -1397,6 +1413,7 @@ type RiskArchiveOptions = JsonOptions & {
 };
 
 type RiskLinkControlsOptions = JsonOptions & {
+  unlinkControlId?: string[];
   controlId?: string[];
   replace?: boolean;
   write?: boolean;

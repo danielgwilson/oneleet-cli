@@ -57,7 +57,7 @@ test("risk archive writes through the Oneleet risk endpoint", async () => {
     assert.equal(payload.data.after.archivedAt, "2026-06-18T00:00:00.000Z");
     assert.deepEqual(server.requests.map((request) => request.method + " " + request.pathname), [
       `GET /api/v1/risks/${riskId}`,
-      `DELETE /api/v1/risks/${riskId}`,
+      `POST /api/v1/risks/${riskId}/archive`,
       `GET /api/v1/risks/${riskId}`,
     ]);
     assert.equal(result.stdout.includes(fakeCookie), false);
@@ -96,13 +96,51 @@ test("risk link-controls appends controls and preserves existing links", async (
     assert.equal(payload.data.summary.existingControlCount, 1);
     assert.equal(payload.data.summary.nextControlCount, 2);
     assert.deepEqual(payload.data.after.controls.map((control) => control.id).sort(), [primaryControlId, secondaryControlId].sort());
-    assert.deepEqual(server.patchBodies, [{ controls: [{ id: primaryControlId }, { id: secondaryControlId }] }]);
+    assert.deepEqual(server.patchBodies, [{ controls: [{ controlId: secondaryControlId, link: true }] }]);
     assert.deepEqual(server.requests.map((request) => request.method + " " + request.pathname), [
       `GET /api/v1/risks/${riskId}`,
       `PATCH /api/v1/risks/${riskId}`,
       `GET /api/v1/risks/${riskId}`,
     ]);
     assert.equal(result.stdout.includes(fakeCookie), false);
+  } finally {
+    await server.close();
+    await rm(tempConfigHome, { recursive: true, force: true });
+  }
+});
+
+test("risk link-controls --replace unlinks the controls it drops", async () => {
+  const server = await startRiskServer();
+  const tempConfigHome = await mkdtemp(path.join(os.tmpdir(), "oneleet-cli-risk-replace-controls-"));
+
+  try {
+    const result = await runCli(
+      ["risks", "link-controls", riskId, "--control-id", secondaryControlId, "--replace", "--write", "--confirm", riskId, "--json"],
+      fixtureEnv(server.url, tempConfigHome),
+    );
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.deepEqual(server.patchBodies, [
+      { controls: [{ controlId: secondaryControlId, link: true }, { controlId: primaryControlId, link: false }] },
+    ]);
+    const payload = JSON.parse(result.stdout);
+    assert.deepEqual(payload.data.after.controls.map((control) => control.id), [secondaryControlId]);
+  } finally {
+    await server.close();
+    await rm(tempConfigHome, { recursive: true, force: true });
+  }
+});
+
+test("risk unarchive restores an archived risk", async () => {
+  const server = await startRiskServer();
+  const tempConfigHome = await mkdtemp(path.join(os.tmpdir(), "oneleet-cli-risk-unarchive-"));
+
+  try {
+    const env = fixtureEnv(server.url, tempConfigHome);
+    await runCli(["risks", "archive", riskId, "--write", "--confirm", riskId, "--json"], env);
+    const result = await runCli(["risks", "unarchive", riskId, "--write", "--confirm", riskId, "--json"], env);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.equal(JSON.parse(result.stdout).data.after.archivedAt, null);
+    assert.ok(server.requests.some((request) => request.method === "POST" && request.pathname === `/api/v1/risks/${riskId}/unarchive`));
   } finally {
     await server.close();
     await rm(tempConfigHome, { recursive: true, force: true });
@@ -124,8 +162,8 @@ async function startRiskServer() {
       return;
     }
 
-    if (request.method === "DELETE" && url.pathname === `/api/v1/risks/${riskId}`) {
-      archived = true;
+    if (request.method === "POST" && [`/api/v1/risks/${riskId}/archive`, `/api/v1/risks/${riskId}/unarchive`].includes(url.pathname)) {
+      archived = url.pathname.endsWith("/archive");
       writeJson(response, { ok: true });
       return;
     }
@@ -133,7 +171,10 @@ async function startRiskServer() {
     if (request.method === "PATCH" && url.pathname === `/api/v1/risks/${riskId}`) {
       const body = JSON.parse(await readRequestBody(request));
       patchBodies.push(body);
-      controlIds = Array.isArray(body.controls) ? body.controls.map((control) => control.id) : controlIds;
+      for (const { controlId, link } of body.controls) {
+        controlIds = controlIds.filter((id) => id !== controlId);
+        if (link) controlIds.push(controlId);
+      }
       writeJson(response, { ok: true });
       return;
     }

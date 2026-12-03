@@ -228,9 +228,16 @@ export class OneleetApiClient {
     });
   }
 
+  // Archiving is its own route. DELETE /risks/{id} permanently deletes the risk.
   async archiveRisk(riskId: string): Promise<unknown> {
-    return this.request(`/api/v1/risks/${requireId(riskId, "risk id")}`, undefined, {
-      method: "DELETE",
+    return this.request(`/api/v1/risks/${requireId(riskId, "risk id")}/archive`, undefined, {
+      method: "POST",
+    });
+  }
+
+  async unarchiveRisk(riskId: string): Promise<unknown> {
+    return this.request(`/api/v1/risks/${requireId(riskId, "risk id")}/unarchive`, undefined, {
+      method: "POST",
     });
   }
 
