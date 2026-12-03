@@ -150,8 +150,10 @@ oneleet risks update <risk-id> --response MITIGATE --response-details "Mitigatio
 oneleet risks update <risk-id> --response MITIGATE --response-details "Mitigation summary" --write --confirm <risk-id> --json
 oneleet risks archive <risk-id> --json
 oneleet risks archive <risk-id> --write --confirm <risk-id> --json
+oneleet risks unarchive <risk-id> --write --confirm <risk-id> --json
 oneleet risks link-controls <risk-id> --control-id <control-id> --json
 oneleet risks link-controls <risk-id> --control-id <control-id> --write --confirm <risk-id> --json
+oneleet risks link-controls <risk-id> --unlink-control-id <control-id> --write --confirm <risk-id> --json
 oneleet security-training modules --json
 oneleet security-training progress --json
 oneleet security-training progress --raw --json
