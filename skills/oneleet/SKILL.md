@@ -73,6 +73,21 @@ oneleet security remediation-queue --json
 oneleet monitors refresh monitor-014 --wait 120 --json
 ```
 
+When detected accounts are waiting for review, preview the ones that match a
+person by email, then link them:
+
+```bash
+oneleet people link-accounts --json
+oneleet people link-accounts --write --confirm link-accounts --json
+```
+
+Oneleet only matches accounts detected after a person was added, so run this
+after adding people. Add `--match-names` to also link unique full-name matches.
+
+For what is left, find out who the account belongs to, then use
+`oneleet people review-account <email-or-username>` with `--person <email>` or
+`--ignore "<why this account exists>"`. Never guess a person.
+
 Treat scenario reports as coverage for current workflows, not full Oneleet
 private API coverage. If a scenario still needs raw detail, record it as a typed
 CLI gap before using `api get`.
