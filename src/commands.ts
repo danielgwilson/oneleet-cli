@@ -1,6 +1,7 @@
 import path from "node:path";
 import { readFile, stat } from "node:fs/promises";
 import { Command } from "commander";
+import { describeAccountLinkPlan, findMemberByEmail, findUnreviewedAccounts, planAccountLinks } from "./account-links.js";
 import { importFromCdp, saveAndValidate, validateConfig } from "./auth.js";
 import { clearConfig, getDisplayConfigPath, resolveConfig } from "./config.js";
 import { buildHipaaReport, writeHipaaReportOutput, type HipaaReportOptions } from "./hipaa-report.js";
@@ -625,6 +626,73 @@ export function buildProgram(): Command {
             const config = await requireConfig(opts);
             const data = await clientFor(config).listMembers(opts.tenantId || config.tenantId);
             return opts.raw ? data : summarizeMembers(data);
+          }, opts);
+        }),
+    )
+    .addCommand(
+      new Command("link-accounts")
+        .description("Link detected accounts to the person with the same email. Dry-run by default.")
+        .option("--tenant-id <id>", "Tenant id override")
+        .option("--match-names", "Also link accounts whose full name matches exactly one current person")
+        .option("--show-identities", "Include account and person names in the output")
+        .option("--write", "Link the accounts. Without this flag, prints a dry-run preview only.")
+        .option("--confirm <value>", "Required with --write; must equal link-accounts")
+        .option("--json", "Print JSON envelope")
+        .action(async (opts: LinkAccountsOptions) => {
+          await runJsonAction(async () => {
+            const config = await requireConfig(opts);
+            const tenantId = tenantIdFor(opts, config);
+            const client = clientFor(config);
+            const buildPlan = async () =>
+              planAccountLinks(
+                rowsOf(await client.listVendorAccounts(tenantId)) as Record<string, any>[],
+                rowsOf(await client.listMembers(tenantId)) as Record<string, any>[],
+                { matchNames: opts.matchNames },
+              );
+            const plan = await buildPlan();
+            const described = describeAccountLinkPlan(plan, { showIdentities: opts.showIdentities });
+            if (!opts.write) return { ...described, dryRun: true, writeRequired: "--write --confirm link-accounts" };
+            requireWriteConfirmation(opts.confirm, "link-accounts", "account linking confirmation");
+            for (const link of plan.links) await client.updateVendorAccount(link.accountId, { tenantMemberId: link.memberId });
+            const after = await buildPlan();
+            if (after.links.length > 0) {
+              throw codeError("CHECK_FAILED", `${after.links.length} accounts are still unlinked after the update.`);
+            }
+            return { ...described, dryRun: false, linkedCount: plan.links.length };
+          }, opts);
+        }),
+    )
+    .addCommand(
+      new Command("review-account")
+        .description("Link one detected account to a person, or ignore it with a reason. Dry-run by default.")
+        .argument("<account>", "Account email or username")
+        .option("--tenant-id <id>", "Tenant id override")
+        .option("--person <email>", "Link the account to the person with this email")
+        .option("--ignore <reason>", "Ignore the account and record why it exists")
+        .option("--write", "Save the change. Without this flag, prints a dry-run preview only.")
+        .option("--confirm <account>", "Required with --write; must equal the account")
+        .option("--json", "Print JSON envelope")
+        .action(async (selector: string, opts: ReviewAccountOptions) => {
+          await runJsonAction(async () => {
+            const reason = opts.ignore?.trim();
+            if (Boolean(opts.person) === Boolean(reason)) throw codeError("VALIDATION", "Provide either --person or --ignore with a reason.");
+            const config = await requireConfig(opts);
+            const tenantId = tenantIdFor(opts, config);
+            const client = clientFor(config);
+            const accounts = findUnreviewedAccounts(rowsOf(await client.listVendorAccounts(tenantId)) as Record<string, any>[], selector);
+            const member = opts.person
+              ? findMemberByEmail(rowsOf(await client.listMembers(tenantId)) as Record<string, any>[], opts.person)
+              : null;
+            const result = { action: member ? "link" : "ignore", accountCount: accounts.length };
+            if (!opts.write) return { ...result, dryRun: true, writeRequired: "--write --confirm <account>" };
+            requireWriteConfirmation(opts.confirm, selector, "account");
+            for (const account of accounts) {
+              await client.updateVendorAccount(
+                account.id,
+                member ? { tenantMemberId: member.id } : { isIgnored: true, ignoreReason: reason as string },
+              );
+            }
+            return { ...result, dryRun: false };
           }, opts);
         }),
     );
@@ -1388,6 +1456,20 @@ export function buildProgram(): Command {
 type PolicySetAudienceOptions = JsonOptions & {
   audience?: string;
   groupId?: string[];
+  write?: boolean;
+  confirm?: string;
+};
+
+type LinkAccountsOptions = TenantOptions & {
+  matchNames?: boolean;
+  showIdentities?: boolean;
+  write?: boolean;
+  confirm?: string;
+};
+
+type ReviewAccountOptions = TenantOptions & {
+  person?: string;
+  ignore?: string;
   write?: boolean;
   confirm?: string;
 };

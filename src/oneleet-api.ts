@@ -132,6 +132,18 @@ export class OneleetApiClient {
     return this.request(`/api/v1/tenants/${requireTenantId(tenantId)}/members`);
   }
 
+  async listVendorAccounts(tenantId = this.tenantId): Promise<Record<string, unknown>> {
+    return this.request(`/api/v1/tenants/${requireTenantId(tenantId)}/vendor-accounts`);
+  }
+
+  // Used by the Oneleet web app. It is not in Oneleet's published API, so it needs the session cookie.
+  async updateVendorAccount(
+    accountId: string,
+    body: { tenantMemberId: string } | { isIgnored: true; ignoreReason: string },
+  ): Promise<unknown> {
+    return this.request(`/api/v1/vendor-accounts/${requireId(accountId, "account id")}`, undefined, { method: "PATCH", body });
+  }
+
   async listVendors(tenantId = this.tenantId): Promise<Record<string, unknown>> {
     return this.request(`/api/v1/tenants/${requireTenantId(tenantId)}/vendors`);
   }

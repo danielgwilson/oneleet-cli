@@ -102,6 +102,7 @@ confirmation before sending a mutation:
 - policy signature-audience updates
 - access-review empty-vendor mark-as-reviewed updates
 - risk updates, risk archive, and risk-to-control linking
+- linking detected accounts to people, or ignoring them with a reason
 - `monitors refresh <monitor-ref>` using a safe local ref from `monitors list`
 - monitor rerun
 - monitor enable/disable

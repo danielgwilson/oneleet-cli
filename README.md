@@ -159,6 +159,10 @@ oneleet security-training progress --json
 oneleet security-training progress --raw --json
 oneleet people list --json
 oneleet people list --raw --json
+oneleet people link-accounts --show-identities --json
+oneleet people link-accounts --write --confirm link-accounts --json
+oneleet people review-account <email-or-username> --person <person-email> --write --confirm <email-or-username> --json
+oneleet people review-account <email-or-username> --ignore "Shared mailbox" --write --confirm <email-or-username> --json
 oneleet vendors list --json
 oneleet trust config --json
 oneleet trust documents --json
